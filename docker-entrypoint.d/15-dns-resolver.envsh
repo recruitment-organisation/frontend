@@ -1,0 +1,15 @@
+#!/bin/sh
+
+# The official nginx entrypoint sources *.envsh files before rendering
+# /etc/nginx/templates. Docker provides 127.0.0.11 and Kubernetes provides the
+# cluster DNS service in /etc/resolv.conf, so no platform-specific IP is needed.
+if [ -z "${DNS_RESOLVER:-}" ]; then
+    DNS_RESOLVER="$(awk '$1 == "nameserver" { print $2; exit }' /etc/resolv.conf)"
+fi
+
+if [ -z "$DNS_RESOLVER" ]; then
+    echo "Unable to determine the DNS resolver from /etc/resolv.conf" >&2
+    return 1
+fi
+
+export DNS_RESOLVER
