@@ -13,3 +13,4 @@ if [ -z "$DNS_RESOLVER" ]; then
 fi
 
 export DNS_RESOLVER
+export GATEWAY_HOST="${GATEWAY_HOST:-gateway-service}"
