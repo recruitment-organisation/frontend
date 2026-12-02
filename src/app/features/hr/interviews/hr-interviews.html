@@ -2,12 +2,12 @@
   <app-page-header
     eyebrow="Planification"
     title="Entretiens"
-    description="Sélectionnez une candidature et un intervieweur par leur nom, puis planifiez le rendez-vous."
+    [description]="isManagerView ? 'Planifiez vos entretiens manager, démarrez-les puis prenez la décision finale.' : 'Sélectionnez une candidature et un intervieweur par leur nom, puis planifiez le rendez-vous.'"
   />
 
   <div class="ui-page-actions">
     <button class="ui-button ui-button--primary" type="button" (click)="openScheduleDialog()">
-      Programmer un entretien
+      {{ isManagerView ? 'Planifier un entretien manager' : 'Programmer un entretien' }}
     </button>
   </div>
 
@@ -24,10 +24,10 @@
     [showCancelButton]="true"
     [showDetailsButton]="true"
     startButtonLabel="Démarrer"
-    resultButtonLabel="Donner le résultat"
+    [resultButtonLabel]="isManagerView ? 'Ouvrir la décision finale' : 'Donner le résultat'"
     cancelButtonLabel="Annuler"
     (startInterview)="start($event)"
-    (resultInterview)="openFeedback($event)"
+    (resultInterview)="decide($event)"
     (cancelInterview)="cancel($event)"
     (viewInterview)="viewDetails($event)"
   />
@@ -41,7 +41,11 @@
       <div class="ui-form-grid">
         <label class="ui-field">Rechercher un candidat<input type="search" [value]="candidateSearch()" (input)="filterCandidates($any($event.target).value)" placeholder="Nom ou prénom du candidat"/></label>
         <label class="ui-field">Candidature<select formControlName="applicationId"><option [ngValue]="0">Sélectionner une candidature</option>@for(application of filteredApplications();track application.id){<option [ngValue]="application.id">{{application.candidateName}} · {{application.offerTitle}}</option>}</select></label>
-        <label class="ui-field">Intervieweur<select formControlName="interviewerId"><option [ngValue]="0">Sélectionner un intervieweur</option>@for(interviewer of interviewers();track interviewer.id){<option [ngValue]="interviewer.id">{{interviewer.firstName}} {{interviewer.lastName}} · {{interviewer.position}}</option>}</select></label>
+        @if(isManagerView && interviewers().length === 1){
+          <p class="state">Manager de l'entreprise : <strong>{{ interviewers()[0].firstName }} {{ interviewers()[0].lastName }}</strong> · {{ interviewers()[0].position }}</p>
+        }@else{
+          <label class="ui-field">Intervieweur<select formControlName="interviewerId"><option [ngValue]="0">Sélectionner un intervieweur</option>@for(interviewer of interviewers();track interviewer.id){<option [ngValue]="interviewer.id">{{interviewer.firstName}} {{interviewer.lastName}} · {{interviewer.position}}</option>}</select></label>
+        }
         <label class="ui-field">Date et heure<input type="datetime-local" formControlName="scheduledAt"/><small>Choisissez le créneau réel du rendez-vous.</small></label>
         <label class="ui-field">Durée (minutes)<input type="number" formControlName="duration"/><small>La durée bloque le calendrier interne.</small></label>
         <label class="ui-field">Mode d’entretien<select formControlName="type">@for(type of types;track type){<option [value]="type">{{type === 'ONSITE' ? 'Présentiel' : type === 'ONLINE' ? 'En ligne' : 'Téléphone'}}</option>}</select><small>Le mode décrit la forme de l’échange, pas l’étape du workflow.</small></label>

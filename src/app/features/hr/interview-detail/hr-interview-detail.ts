@@ -3,9 +3,10 @@ import { FormBuilder, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { forkJoin, of, switchMap } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Application, Candidate, Employee, Interview, InterviewStage, JobOffer } from '../../../core/models/hr';
+import { Application, Candidate, Department, Employee, EmployeeRole, Interview, InterviewStage, JobOffer } from '../../../core/models/hr';
 import { HrData } from '../../../core/services/hr-data';
 import { Snackbar } from '../../../core/services/snackbar';
+import { Auth } from '../../../core/services/auth';
 
 type DetailContext = {
   application: Application;
@@ -32,7 +33,13 @@ export class HrInterviewDetailComponent implements OnDestroy {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly snackbar = inject(Snackbar);
+  private readonly auth = inject(Auth);
   private readonly timerId: number;
+
+  readonly interviewsRoute = this.auth.hasRole('MANAGER') && !this.auth.hasRole('HR')
+    ? '/manager/interviews'
+    : '/hr/interviews';
+  readonly isManagerView = this.auth.hasRole('MANAGER') && !this.auth.hasRole('HR');
 
   readonly interview = signal<Interview | null>(null);
   readonly context = signal<DetailContext | null>(null);
@@ -41,10 +48,44 @@ export class HrInterviewDetailComponent implements OnDestroy {
   readonly decisionDialog = signal(false);
   readonly saving = signal(false);
   readonly selectedDecision = signal<'PASSED' | 'FAILED'>('PASSED');
+  readonly departments = signal<Department[]>([]);
+  readonly roles = signal<EmployeeRole[]>([]);
   readonly now = signal(Date.now());
   readonly decisionForm = this.fb.nonNullable.group({
     feedback: ['', Validators.required],
-    notes: ['']
+    notes: [''],
+    departmentId: [0],
+    employeeRoleId: [0],
+    position: ['']
+  });
+
+  readonly applicationState = computed(() => {
+    const application = this.context()?.application;
+    if (!application) return 'Inconnu';
+    const labels: Record<string, string> = {
+      SUBMITTED: 'Candidature reçue',
+      CV_REVISION_REQUIRED: 'CV à corriger',
+      UNDER_AI_REVIEW: 'Analyse du dossier',
+      HR_INTERVIEW: 'Entretien RH',
+      TECHNICAL_INTERVIEW: 'Entretien technique',
+      MANAGER_INTERVIEW: 'Entretien manager',
+      REJECTED: 'Candidature rejetée',
+      HIRED: 'Candidat recruté',
+      CLOSED: 'Candidature clôturée'
+    };
+    return labels[application.status] ?? application.currentTaskName ?? application.status;
+  });
+
+  readonly canManageInterview = computed(() => {
+    const interview = this.interview();
+    return !!interview && (!this.isManagerView || interview.stage === 'MANAGER_INTERVIEW');
+  });
+
+  readonly needsManagerScheduling = computed(() => {
+    const context = this.context();
+    return this.isManagerView
+      && context?.application.currentTaskDefinitionKey === 'managerInterview'
+      && !context.history.some(interview => interview.stage === 'MANAGER_INTERVIEW' && interview.status !== 'CANCELLED');
   });
 
   readonly remainingTime = computed(() => {
@@ -116,13 +157,17 @@ export class HrInterviewDetailComponent implements OnDestroy {
         return forkJoin({
           application: this.api.application(interview.applicationId),
           interviewer: this.api.employee(interview.interviewerId),
-          history: this.api.interviewsByApplication(interview.applicationId, 0, 100)
+          history: this.api.interviewsByApplication(interview.applicationId, 0, 100),
+          departments: this.isManagerView ? this.api.departments(0, 100) : of({ content: [] as Department[] }),
+          roles: this.isManagerView ? this.api.roles(0, 100) : of({ content: [] as EmployeeRole[] })
         });
       }),
       switchMap(data => forkJoin({
         application: of(data.application),
         interviewer: of(data.interviewer),
         history: of(data.history.content),
+        departments: of(data.departments),
+        roles: of(data.roles),
         candidate: this.api.candidate(data.application.candidateId),
         offer: this.api.offer(data.application.jobOfferId)
       })),
@@ -130,6 +175,8 @@ export class HrInterviewDetailComponent implements OnDestroy {
     ).subscribe({
       next: data => {
         this.context.set({ application: data.application, interviewer: data.interviewer, history: data.history, candidate: data.candidate, offer: data.offer });
+        this.departments.set(data.departments.content);
+        this.roles.set(data.roles.content);
         this.loading.set(false);
       },
       error: () => {
@@ -141,7 +188,7 @@ export class HrInterviewDetailComponent implements OnDestroy {
 
   start(): void {
     const interview = this.interview();
-    if (!interview?.id) return;
+    if (!interview?.id || !this.canManageInterview()) return;
     this.api.updateInterviewStatus(interview.id, 'IN_PROGRESS').pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: updated => { this.interview.set(updated); this.snackbar.success('Entretien démarré.'); },
       error: () => this.error.set('Impossible de démarrer cet entretien.')
@@ -149,15 +196,26 @@ export class HrInterviewDetailComponent implements OnDestroy {
   }
 
   openDecision(decision: 'PASSED' | 'FAILED'): void {
-    if (this.interview()?.status !== 'IN_PROGRESS') return;
+    if (this.interview()?.status !== 'IN_PROGRESS' || !this.canManageInterview()) return;
     this.selectedDecision.set(decision);
-    this.decisionForm.reset({ feedback: '', notes: '' });
+    this.decisionForm.reset({
+      feedback: '',
+      notes: '',
+      departmentId: 0,
+      employeeRoleId: 0,
+      position: this.context()?.offer.title ?? ''
+    });
     this.decisionDialog.set(true);
   }
 
   closeDecision(): void {
     if (this.saving()) return;
     this.decisionDialog.set(false);
+  }
+
+  scheduleManagerInterview(): void {
+    const applicationId = this.context()?.application.id;
+    if (applicationId) this.router.navigate(['/manager/interviews'], { queryParams: { applicationId } });
   }
 
   saveDecision(): void {
@@ -168,8 +226,24 @@ export class HrInterviewDetailComponent implements OnDestroy {
     }
     const decision = this.selectedDecision();
     const form = this.decisionForm.getRawValue();
+    const finalManagerApproval = this.isManagerView && interview.stage === 'MANAGER_INTERVIEW' && decision === 'PASSED';
+    if (finalManagerApproval && (form.departmentId < 1 || form.employeeRoleId < 1 || !form.position.trim())) {
+      this.error.set('Pour approuver la candidature, sélectionnez le département, le rôle employé et le poste.');
+      return;
+    }
     this.saving.set(true);
-    this.api.addInterviewFeedback(interview.id, form.feedback, form.notes, decision).pipe(
+    this.error.set('');
+    this.api.addInterviewFeedback(
+      interview.id,
+      form.feedback.trim(),
+      form.notes.trim(),
+      decision,
+      finalManagerApproval ? {
+        departmentId: form.departmentId,
+        employeeRoleId: form.employeeRoleId,
+        position: form.position.trim()
+      } : undefined
+    ).pipe(
       takeUntilDestroyed(this.destroyRef)
     ).subscribe({
       next: updated => {
@@ -178,9 +252,11 @@ export class HrInterviewDetailComponent implements OnDestroy {
         this.decisionDialog.set(false);
         if (decision === 'PASSED' && updated.stage === 'HR_INTERVIEW') {
           this.snackbar.success('Candidat approuvé : planifiez maintenant son entretien technique.');
-          this.router.navigate(['/hr/interviews'], { queryParams: { technicalApplicationId: updated.applicationId } });
+          this.router.navigate([this.interviewsRoute], { queryParams: { technicalApplicationId: updated.applicationId } });
         } else {
-          this.snackbar.success(decision === 'PASSED' ? 'Entretien approuvé et workflow poursuivi.' : 'Candidature rejetée.');
+          this.snackbar.success(decision === 'PASSED'
+            ? updated.stage === 'MANAGER_INTERVIEW' ? 'Candidature approuvée : le candidat est recruté.' : 'Entretien approuvé et workflow poursuivi.'
+            : 'Candidature rejetée.');
           this.load();
         }
       },

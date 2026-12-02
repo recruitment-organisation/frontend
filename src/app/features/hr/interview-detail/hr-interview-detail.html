@@ -1,5 +1,5 @@
 <section class="interview-detail">
-  <a class="back-link" routerLink="/hr/interviews">← Retour aux entretiens</a>
+  <a class="back-link" [routerLink]="interviewsRoute">← Retour aux entretiens</a>
 
   @if(loading()){
     <p class="state">Chargement du détail de l’entretien…</p>
@@ -54,18 +54,23 @@
               <li [attr.data-state]="step.state"><i></i><div><strong>{{ step.label }}</strong><p>{{ step.description }}</p></div></li>
             }
           </ol>
-          <p class="current-state">État actuel : <strong>{{ details.application.currentTaskName || details.application.status }}</strong></p>
+          <p class="current-state">État de la candidature : <strong>{{ applicationState() }}</strong></p>
         </article>
       </div>
 
       <section class="decision-bar" aria-label="Décision de l’entretien">
-        <div><span>Décision RH</span><strong>{{ item.status === 'IN_PROGRESS' ? 'L’entretien est en cours : enregistrez votre décision.' : item.status === 'COMPLETED' ? 'La décision a été enregistrée.' : 'Démarrez l’entretien avant de prendre une décision.' }}</strong></div>
+        <div><span>{{ isManagerView ? 'Décision finale du manager' : 'Décision RH' }}</span><strong>{{ !canManageInterview() ? 'Cet entretien est consultable uniquement.' : item.status === 'IN_PROGRESS' ? 'L’entretien est en cours : enregistrez votre décision.' : item.status === 'COMPLETED' ? 'La décision a été enregistrée.' : 'Démarrez l’entretien avant de prendre une décision.' }}</strong></div>
         <div class="decision-actions">
-          @if(item.status === 'SCHEDULED' || item.status === 'RESCHEDULED'){
+          @if(needsManagerScheduling()) {
+            <button class="ui-button approve" type="button" (click)="scheduleManagerInterview()">Planifier l’entretien manager</button>
+          }
+          @if(canManageInterview() && (item.status === 'SCHEDULED' || item.status === 'RESCHEDULED')){
             <button class="ui-button ui-button--secondary" type="button" (click)="start()">Démarrer l’entretien</button>
           }
-          <button class="ui-button approve" type="button" [disabled]="item.status !== 'IN_PROGRESS'" (click)="openDecision('PASSED')">Approuver</button>
-          <button class="ui-button reject" type="button" [disabled]="item.status !== 'IN_PROGRESS'" (click)="openDecision('FAILED')">Rejeter</button>
+          @if(canManageInterview()) {
+            <button class="ui-button approve" type="button" [disabled]="item.status !== 'IN_PROGRESS'" (click)="openDecision('PASSED')">Approuver</button>
+            <button class="ui-button reject" type="button" [disabled]="item.status !== 'IN_PROGRESS'" (click)="openDecision('FAILED')">Rejeter</button>
+          }
         </div>
       </section>
     }
@@ -77,6 +82,13 @@
     <p class="decision-hint">{{ selectedDecision() === 'PASSED' ? 'La candidature continuera vers la prochaine étape du processus.' : 'La candidature sera clôturée dans le workflow.' }}</p>
     <label class="ui-field">Évaluation / commentaire<textarea rows="5" formControlName="feedback" placeholder="Points forts, points faibles et décision motivée"></textarea><small>Ce commentaire est obligatoire.</small></label>
     <label class="ui-field">Notes internes<textarea rows="3" formControlName="notes" placeholder="Informations réservées à l’équipe recrutement"></textarea></label>
+    @if (isManagerView && interview()?.stage === 'MANAGER_INTERVIEW' && selectedDecision() === 'PASSED') {
+      <div class="ui-form-grid">
+        <label class="ui-field">Poste proposé<input formControlName="position"/><small>Ce poste figurera dans l’offre envoyée.</small></label>
+        <label class="ui-field">Département<select formControlName="departmentId"><option [ngValue]="0">Sélectionner un département</option>@for (department of departments(); track department.id) {<option [ngValue]="department.id">{{ department.name }}</option>}</select></label>
+        <label class="ui-field">Rôle employé<select formControlName="employeeRoleId"><option [ngValue]="0">Sélectionner un rôle</option>@for (role of roles(); track role.id) {<option [ngValue]="role.id">{{ role.name }}</option>}</select></label>
+      </div>
+    }
     <div class="ui-modal-actions">
       <button class="ui-button ui-button--secondary" type="button" (click)="closeDecision()">Annuler</button>
       <button class="ui-button" [class.approve]="selectedDecision() === 'PASSED'" [class.reject]="selectedDecision() === 'FAILED'" [disabled]="saving()" type="submit">{{ saving() ? 'Enregistrement…' : selectedDecision() === 'PASSED' ? 'Confirmer l’approbation' : 'Confirmer le rejet' }}</button>
